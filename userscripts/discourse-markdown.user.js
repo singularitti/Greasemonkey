@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Download Discourse Markdown
 // @namespace    https://github.com/singularitti/Greasemonkey
-// @version      1.1.0
+// @version      1.2.0
 // @description  Open a Discourse topic or post as raw Markdown, return to the discussion, or download a Markdown file.
 // @author       singularitti
 // @license      MIT
@@ -14,7 +14,54 @@
 (() => {
   "use strict";
 
-  async function addReturnButton(rawRoute) {
+  function addStyles() {
+    const style = document.createElement("style");
+    style.textContent = `
+      .discourse-markdown-actions {
+        --dm-accent: #184e91;
+        --dm-on-accent: #fff;
+        --dm-surface: #f3f7ff;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-block: 10px;
+      }
+      body > .discourse-markdown-actions { margin: 16px 8px 20px; }
+      .discourse-markdown-actions > button {
+        appearance: none;
+        box-sizing: border-box;
+        min-height: 44px;
+        margin: 0;
+        padding: 8px 14px;
+        border: 2px solid var(--dm-accent);
+        border-radius: 7px;
+        background: var(--dm-accent);
+        color: var(--dm-on-accent);
+        font: 600 14px/1.3 system-ui, sans-serif;
+        cursor: pointer;
+      }
+      .discourse-markdown-actions > .discourse-download-markdown {
+        background: var(--dm-surface);
+        color: var(--dm-accent);
+      }
+      .discourse-markdown-actions > button:hover:not(:disabled) { text-decoration: underline; }
+      .discourse-markdown-actions > button:focus-visible {
+        outline: 3px solid var(--dm-accent);
+        outline-offset: 2px;
+      }
+      .discourse-markdown-actions > button:disabled { opacity: 0.7; cursor: wait; }
+      @media (prefers-color-scheme: dark) {
+        .discourse-markdown-actions {
+          --dm-accent: #a5ccff;
+          --dm-on-accent: #10263e;
+          --dm-surface: #152b46;
+        }
+      }
+    `;
+    document.head.append(style);
+  }
+
+  async function addRawActions(rawRoute) {
     const [, forumPath, topicId, postNumber] = rawRoute;
     const topic = new URL(location.href);
     topic.pathname = `${forumPath}/t/${topicId}${postNumber ? `/${postNumber}` : ""}`;
@@ -35,16 +82,19 @@
       }
     }
 
-    const back = document.createElement("button");
-    back.type = "button";
-    back.textContent = postNumber ? "Back to post" : "Back to topic";
-    back.addEventListener("click", () => location.assign(fromTopic && !postNumber ? referrer.href : topic.href));
-    document.body.prepend(back);
+    if (document.body.querySelector(":scope > .discourse-markdown-actions")) return;
+    const raw = new URL(location.href);
+    raw.search = "";
+    raw.hash = "";
+    const source = { id: topicId, number: postNumber, raw };
+    const returnUrl = fromTopic && !postNumber ? referrer.href : topic.href;
+    addStyles();
+    document.body.prepend(createActions(postNumber ? "post" : "topic", () => source, returnUrl));
   }
 
   const rawRoute = location.pathname.match(/^(.*)\/raw\/(\d+)(?:\/(\d+))?\/?$/);
   if (rawRoute && /^text\/(plain|markdown)$/.test(document.contentType)) {
-    addReturnButton(rawRoute);
+    addRawActions(rawRoute);
     return;
   }
 
@@ -76,8 +126,7 @@
     return response.text();
   }
 
-  async function download(button, post) {
-    const topic = currentTopic(post);
+  async function download(button, topic) {
     if (!topic) return;
     const { number } = topic;
     const label = button.textContent;
@@ -88,11 +137,12 @@
         button.textContent = "Downloading post…";
         pages.push(await readMarkdown(topic.raw));
       } else {
+        const pageUrl = new URL(topic.raw);
         // An empty page follows the final page, even when it contains exactly 100 posts.
         for (let page = 1; ; page++) {
           button.textContent = `Downloading page ${page}…`;
-          if (page > 1) topic.raw.searchParams.set("page", page);
-          const markdown = await readMarkdown(topic.raw);
+          if (page > 1) pageUrl.searchParams.set("page", page);
+          const markdown = await readMarkdown(pageUrl);
           if (!markdown && pages.length) break;
           if (!markdown) throw new Error("The forum returned an empty topic.");
           if (markdown === pages[pages.length - 1]) {
@@ -117,23 +167,29 @@
     }
   }
 
-  function addButtons(container, post) {
-    if (!container || container.querySelector(":scope > .discourse-download-markdown")) return;
+  function createActions(subject, getTopic, returnUrl) {
+    const group = document.createElement("div");
+    group.className = "discourse-markdown-actions";
     const open = document.createElement("button");
     open.type = "button";
-    open.className = "btn btn-small btn-flat";
-    open.textContent = post ? "Open raw post" : "Open raw topic";
+    open.textContent = returnUrl ? `Back to ${subject}` : `Open raw ${subject}`;
     open.addEventListener("click", () => {
-      const topic = currentTopic(post);
-      if (topic) location.assign(topic.raw.href);
+      const url = returnUrl || getTopic()?.raw.href;
+      if (url) location.assign(url);
     });
 
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "btn btn-small btn-flat discourse-download-markdown";
-    button.textContent = post ? "Download post .md" : "Download topic .md";
-    button.addEventListener("click", () => download(button, post));
-    container.append(open, button);
+    button.className = "discourse-download-markdown";
+    button.textContent = `Download ${subject} .md`;
+    button.addEventListener("click", () => download(button, getTopic()));
+    group.append(open, button);
+    return group;
+  }
+
+  function addButtons(container, post) {
+    if (!container || container.querySelector(":scope > .discourse-markdown-actions")) return;
+    container.append(createActions(post ? "post" : "topic", () => currentTopic(post)));
   }
 
   function updateButtons() {
@@ -147,6 +203,7 @@
   }
 
   // Discourse replaces posts as you scroll and its router reuses the same document.
+  addStyles();
   let frame;
   new MutationObserver(() => {
     if (frame) return;
