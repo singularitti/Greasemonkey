@@ -6,7 +6,9 @@ My Greasemonkey user scripts
 
 [Install from Greasy Fork](https://greasyfork.org/en/scripts/608168-download-discourse-markdown) with a userscript manager such as Userscripts for Safari or Greasemonkey for Firefox.
 
-Open a Discourse topic and choose **Download topic .md** beneath the title to save the discussion, or **Download post .md** on a reply or the opening post to save just its source. The topic download includes Discourse’s author and date headers and collects every raw page. The script requests Markdown from the forum you are reading using your existing access.
+Choose **Open raw topic** beneath a Discourse topic title or **Open raw post** on an individual post to read the original Markdown in the same tab. At the top of the raw page, **Back to topic** or **Back to post** returns you to the discussion.
+
+Choose **Download topic .md** to save the discussion or **Download post .md** to save one post. The topic download includes Discourse’s author and date headers and collects every raw page. The script requests Markdown from the forum you are reading using your existing access.
 
 ## Publish another userscript
 

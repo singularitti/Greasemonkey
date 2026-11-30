@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Download Discourse Markdown
 // @namespace    https://github.com/singularitti/Greasemonkey
-// @version      1.0.0
-// @description  Download a Discourse topic or an individual post as a raw Markdown file.
+// @version      1.1.0
+// @description  Open a Discourse topic or post as raw Markdown, return to the discussion, or download a Markdown file.
 // @author       singularitti
 // @license      MIT
 // @match        *://*/*
@@ -13,6 +13,40 @@
 
 (() => {
   "use strict";
+
+  async function addReturnButton(rawRoute) {
+    const [, forumPath, topicId, postNumber] = rawRoute;
+    const topic = new URL(location.href);
+    topic.pathname = `${forumPath}/t/${topicId}${postNumber ? `/${postNumber}` : ""}`;
+    topic.search = "";
+    topic.hash = "";
+
+    // Raw documents have no Discourse HTML metadata. A direct visit has no referring topic either.
+    const referrer = document.referrer ? new URL(document.referrer) : null;
+    const prefix = `${forumPath}/t/`;
+    const fromTopic = referrer?.origin === topic.origin && referrer.pathname.startsWith(prefix)
+      && new RegExp(`^(?:[^/]+/)?${topicId}(?:/\\d+)?/?$`).test(referrer.pathname.slice(prefix.length));
+    if (!fromTopic) {
+      try {
+        const response = await fetch(location.href, { method: "HEAD", mode: "same-origin" });
+        if (response.headers.get("X-Discourse-Route") !== "posts/markdown_num") return;
+      } catch {
+        return;
+      }
+    }
+
+    const back = document.createElement("button");
+    back.type = "button";
+    back.textContent = postNumber ? "Back to post" : "Back to topic";
+    back.addEventListener("click", () => location.assign(fromTopic && !postNumber ? referrer.href : topic.href));
+    document.body.prepend(back);
+  }
+
+  const rawRoute = location.pathname.match(/^(.*)\/raw\/(\d+)(?:\/(\d+))?\/?$/);
+  if (rawRoute && /^text\/(plain|markdown)$/.test(document.contentType)) {
+    addReturnButton(rawRoute);
+    return;
+  }
 
   // A forum can live on any domain, and Discourse can open a topic without a page load.
   if (!document.querySelector('#data-discourse-setup, meta[name="generator"][content^="Discourse" i]')) {
@@ -28,7 +62,9 @@
     const id = article?.dataset.topicId || (/^\d+$/.test(parts[0]) ? parts[0] : parts[1]);
     if (!/^\d+$/.test(id)) return;
 
-    return { id, raw: new URL(`${location.origin}${route[1]}/raw/${id}`) };
+    const number = post?.id.slice("post_".length);
+    const raw = new URL(`${location.origin}${route[1]}/raw/${id}${number ? `/${number}` : ""}`);
+    return { id, raw, number };
   }
 
   async function readMarkdown(url) {
@@ -43,13 +79,12 @@
   async function download(button, post) {
     const topic = currentTopic(post);
     if (!topic) return;
-    const number = post?.id.slice("post_".length);
+    const { number } = topic;
     const label = button.textContent;
     button.disabled = true;
     try {
       const pages = [];
       if (number) {
-        topic.raw.pathname += `/${number}`;
         button.textContent = "Downloading post…";
         pages.push(await readMarkdown(topic.raw));
       } else {
@@ -82,22 +117,31 @@
     }
   }
 
-  function addButton(container, post) {
+  function addButtons(container, post) {
     if (!container || container.querySelector(":scope > .discourse-download-markdown")) return;
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "btn btn-small btn-flat";
+    open.textContent = post ? "Open raw post" : "Open raw topic";
+    open.addEventListener("click", () => {
+      const topic = currentTopic(post);
+      if (topic) location.assign(topic.raw.href);
+    });
+
     const button = document.createElement("button");
     button.type = "button";
     button.className = "btn btn-small btn-flat discourse-download-markdown";
     button.textContent = post ? "Download post .md" : "Download topic .md";
     button.addEventListener("click", () => download(button, post));
-    container.append(button);
+    container.append(open, button);
   }
 
   function updateButtons() {
     if (!location.pathname.includes("/t/")) return;
-    addButton(document.querySelector("#topic-title"));
+    addButtons(document.querySelector("#topic-title"));
     for (const post of document.querySelectorAll('article[id^="post_"], .crawler-post[id^="post_"]')) {
       if (/^post_\d+$/.test(post.id) && !post.querySelector(".discourse-download-markdown")) {
-        addButton(post.querySelector(".post-menu-area, .crawler-post-meta") || post, post);
+        addButtons(post.querySelector(".post-menu-area, .crawler-post-meta") || post, post);
       }
     }
   }
