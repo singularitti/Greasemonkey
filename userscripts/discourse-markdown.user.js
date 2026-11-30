@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Download Discourse Markdown
 // @namespace    https://github.com/singularitti/Greasemonkey
-// @version      1.2.0
+// @version      1.2.1
 // @description  Open a Discourse topic or post as raw Markdown, return to the discussion, or download a Markdown file.
 // @author       singularitti
 // @license      MIT
@@ -18,43 +18,64 @@
     const style = document.createElement("style");
     style.textContent = `
       .discourse-markdown-actions {
-        --dm-accent: #184e91;
-        --dm-on-accent: #fff;
-        --dm-surface: #f3f7ff;
+        --dm-ink: var(--primary, #263249);
+        --dm-surface: var(--secondary, #fff);
+        --dm-accent: var(--tertiary, #536bac);
         display: flex;
         flex-wrap: wrap;
         gap: 12px;
         margin-block: 10px;
       }
-      body > .discourse-markdown-actions { margin: 16px 8px 20px; }
+      body > .discourse-markdown-actions {
+        margin: 16px 8px 20px;
+        font-family: system-ui, sans-serif;
+      }
       .discourse-markdown-actions > button {
+        --dm-button-tint: var(--dm-accent);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
         appearance: none;
         box-sizing: border-box;
         min-height: 44px;
         margin: 0;
-        padding: 8px 14px;
-        border: 2px solid var(--dm-accent);
-        border-radius: 7px;
-        background: var(--dm-accent);
-        color: var(--dm-on-accent);
-        font: 600 14px/1.3 system-ui, sans-serif;
+        padding: 8px 13px;
+        border: 1px solid var(--dm-button-tint);
+        border-color: color-mix(in srgb, var(--dm-button-tint) 38%, var(--dm-surface));
+        border-radius: 9px;
+        background: var(--dm-surface);
+        background: color-mix(in srgb, var(--dm-button-tint) 14%, var(--dm-surface));
+        color: var(--dm-ink);
+        font: inherit;
+        font-size: 0.875rem;
+        font-weight: 600;
+        line-height: 1.3;
         cursor: pointer;
       }
       .discourse-markdown-actions > .discourse-download-markdown {
-        background: var(--dm-surface);
-        color: var(--dm-accent);
+        --dm-button-tint: var(--dm-ink);
+        border-color: color-mix(in srgb, var(--dm-ink) 25%, var(--dm-surface));
+        background: color-mix(in srgb, var(--dm-ink) 4%, var(--dm-surface));
       }
-      .discourse-markdown-actions > button:hover:not(:disabled) { text-decoration: underline; }
+      .discourse-markdown-actions > button:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--dm-button-tint) 22%, var(--dm-surface));
+      }
       .discourse-markdown-actions > button:focus-visible {
-        outline: 3px solid var(--dm-accent);
-        outline-offset: 2px;
+        outline: 2px solid var(--dm-accent);
+        outline-offset: 3px;
       }
       .discourse-markdown-actions > button:disabled { opacity: 0.7; cursor: wait; }
+      .discourse-markdown-actions [data-icon]::before {
+        content: attr(data-icon);
+        display: block;
+        font: 600 1rem/1 system-ui, sans-serif;
+      }
       @media (prefers-color-scheme: dark) {
         .discourse-markdown-actions {
-          --dm-accent: #a5ccff;
-          --dm-on-accent: #10263e;
-          --dm-surface: #152b46;
+          --dm-ink: var(--primary, #eef2fa);
+          --dm-surface: var(--secondary, #171b23);
+          --dm-accent: var(--tertiary, #a3b6ef);
         }
       }
     `;
@@ -126,21 +147,21 @@
     return response.text();
   }
 
-  async function download(button, topic) {
+  async function download(button, label, topic) {
     if (!topic) return;
     const { number } = topic;
-    const label = button.textContent;
+    const originalLabel = label.textContent;
     button.disabled = true;
     try {
       const pages = [];
       if (number) {
-        button.textContent = "Downloading post…";
+        label.textContent = "Downloading post…";
         pages.push(await readMarkdown(topic.raw));
       } else {
         const pageUrl = new URL(topic.raw);
         // An empty page follows the final page, even when it contains exactly 100 posts.
         for (let page = 1; ; page++) {
-          button.textContent = `Downloading page ${page}…`;
+          label.textContent = `Downloading page ${page}…`;
           if (page > 1) pageUrl.searchParams.set("page", page);
           const markdown = await readMarkdown(pageUrl);
           if (!markdown && pages.length) break;
@@ -162,27 +183,36 @@
     } catch (error) {
       window.alert(`Markdown download failed. ${error.message}`);
     } finally {
-      button.textContent = label;
+      label.textContent = originalLabel;
       button.disabled = false;
     }
+  }
+
+  function actionButton(icon, label) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const symbol = document.createElement("span");
+    symbol.dataset.icon = icon;
+    symbol.setAttribute("aria-hidden", "true");
+    button.append(symbol, label);
+    return button;
   }
 
   function createActions(subject, getTopic, returnUrl) {
     const group = document.createElement("div");
     group.className = "discourse-markdown-actions";
-    const open = document.createElement("button");
-    open.type = "button";
-    open.textContent = returnUrl ? `Back to ${subject}` : `Open raw ${subject}`;
+    const open = returnUrl
+      ? actionButton("←", `Back to ${subject}`)
+      : actionButton("‹›", `Open raw ${subject}`);
     open.addEventListener("click", () => {
       const url = returnUrl || getTopic()?.raw.href;
       if (url) location.assign(url);
     });
 
-    const button = document.createElement("button");
-    button.type = "button";
+    const downloadLabel = document.createTextNode(`Download ${subject} .md`);
+    const button = actionButton("↓", downloadLabel);
     button.className = "discourse-download-markdown";
-    button.textContent = `Download ${subject} .md`;
-    button.addEventListener("click", () => download(button, getTopic()));
+    button.addEventListener("click", () => download(button, downloadLabel, getTopic()));
     group.append(open, button);
     return group;
   }
